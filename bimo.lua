@@ -13,7 +13,7 @@ local function loadArgon(path)
 	if isfile and isfile(cache) and readfile then
 		local ok, data = pcall(readfile, cache)
 		if ok and type(data) == "string" and #data > 50 then
-			local fn, err = loadstring(data)
+			local fn = loadstring(data)
 			if fn then
 				local ok2, mod = pcall(fn)
 				if ok2 and mod then return mod end
@@ -54,7 +54,6 @@ local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
-local GuiService = game:GetService("GuiService")
 local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
@@ -90,7 +89,6 @@ local ESP = {
 	box = false, skeleton = false, health = false, tracers = false, name = true, selfEsp = false,
 	streamer = true, thickness = 1,
 	boxColor = Color3.fromRGB(255, 60, 60),
-	allyColor = Color3.fromRGB(0, 255, 120),
 	skeletonColor = Color3.fromRGB(255, 255, 255),
 	tracerColor = Color3.fromRGB(255, 255, 255),
 }
@@ -98,8 +96,17 @@ local ESP = {
 local AIM = {
 	cam = false, fovMode = false, fov = 120, showFov = true,
 	mouseAim = false, mouseSmooth = 0.35,
-	trigger = false, triggerDelay = 0, lastTrigger = 0, wallcheck = true,
-	teamCheck = true,
+	trigger = false, triggerDelay = 0, lastTrigger = 0,
+	wallcheck = true, teamCheck = true,
+	part = "Head",
+	holdRMB = false,
+}
+
+local MOVE = {
+	speed = false, speedVal = 28,
+	infJump = false,
+	noclip = false,
+	fly = false, flySpeed = 50,
 }
 
 local MACRO = { enabled = false, clickThreshold = 20, startPos = Vector2.new(), startTime = 0 }
@@ -144,52 +151,76 @@ local function isEnemy(targetPlayer)
 	return false
 end
 
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
 local function isVisible(targetPart)
 	if not AIM.wallcheck then return true end
-	if not targetPart then return false end
+	if not targetPart or not targetPart.Parent then return false end
 	local char = LocalPlayer.Character
 	if not char then return false end
 	local origin = Camera.CFrame.Position
-	local direction = targetPart.Position - origin
-	if direction.Magnitude < 0.1 then return true end
-	local params = RaycastParams.new()
-	params.FilterDescendantsInstances = { char }
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.IgnoreWater = true
-	local result = workspace:Raycast(origin, direction, params)
+	local targetPos = targetPart.Position
+	local direction = targetPos - origin
+	local mag = direction.Magnitude
+	if mag < 0.15 then return true end
+
+	local ignore = { char }
+	if Camera then table.insert(ignore, Camera) end
+	rayParams.FilterDescendantsInstances = ignore
+
+	local result = workspace:Raycast(origin, direction, rayParams)
 	if not result then return true end
-	local model = targetPart.Parent
-	if model and result.Instance:IsDescendantOf(model) then return true end
+
+	local hit = result.Instance
+	local model = targetPart:FindFirstAncestorOfClass("Model") or targetPart.Parent
+	if model and hit:IsDescendantOf(model) then return true end
+
+	-- accesorio del mismo personaje cuenta como visible
+	local hitModel = hit:FindFirstAncestorOfClass("Model")
+	if hitModel and model and hitModel == model then return true end
+
 	return false
 end
 
-local function getValidHead(plr, useFOV)
+local function getAimPart(ch)
+	if not ch then return nil end
+	if AIM.part == "Torso" then
+		return ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso") or ch:FindFirstChild("HumanoidRootPart")
+	elseif AIM.part == "Root" then
+		return ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("Head")
+	end
+	return ch:FindFirstChild("Head") or ch:FindFirstChild("HumanoidRootPart")
+end
+
+local function getValidTarget(plr, useFOV)
 	if not plr or plr == LocalPlayer or not isEnemy(plr) or not plr.Character then return nil end
 	local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-	local head = plr.Character:FindFirstChild("Head")
-	if not hum or hum.Health <= 0 or not head then return nil end
-	if not isVisible(head) then return nil end
-	local pos, onScreen = Camera:WorldToViewportPoint(head.Position)
+	local part = getAimPart(plr.Character)
+	if not hum or hum.Health <= 0 or not part then return nil end
+	if not isVisible(part) then return nil end
+	local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
 	if not onScreen or pos.Z <= 0 then return nil end
 	local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
 	local dist = (Vector2.new(pos.X, pos.Y) - center).Magnitude
 	if useFOV and dist > AIM.fov then return nil end
-	return head, dist, Vector2.new(pos.X, pos.Y)
+	return part, dist, Vector2.new(pos.X, pos.Y)
 end
 
 local function getClosest(useFOV)
-	local bestHead, bestDist, bestScreen = nil, math.huge, nil
+	local bestPart, bestDist, bestScreen = nil, math.huge, nil
 	local bestPlr = nil
 	for _, plr in ipairs(Players:GetPlayers()) do
-		local head, dist, screen = getValidHead(plr, useFOV)
-		if head and dist < bestDist then
+		local part, dist, screen = getValidTarget(plr, useFOV)
+		if part and dist < bestDist then
 			bestDist = dist
-			bestHead = head
+			bestPart = part
 			bestScreen = screen
 			bestPlr = plr
 		end
 	end
-	return bestHead, bestDist, bestScreen, bestPlr
+	return bestPart, bestDist, bestScreen, bestPlr
 end
 
 local function fireClick(screenPos)
@@ -233,9 +264,17 @@ local function moveMouseTo(screenX, screenY)
 	end
 end
 
+local HoldingRMB = false
+C(UserInputService.InputBegan, function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then HoldingRMB = true end
+end)
+C(UserInputService.InputEnded, function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then HoldingRMB = false end
+end)
+
 local Window = Library:CreateWindow({
 	Title = "Luau Vanguard",
-	Footer = "v1.1 · Trigger + Mouse Aim fix · RightShift",
+	Footer = "v1.4 · Wallcheck real · RightShift",
 	Icon = "crosshair",
 	NotifySide = "Right",
 })
@@ -243,6 +282,7 @@ local Window = Library:CreateWindow({
 local Tabs = {
 	Combat = Window:AddTab("Combat", "swords"),
 	Visuals = Window:AddTab("Visuals", "eye"),
+	Player = Window:AddTab("Player", "user"),
 	Macro = Window:AddTab("Macro", "mouse-pointer"),
 	["UI Settings"] = Window:AddTab("UI Settings", "settings"),
 }
@@ -252,6 +292,17 @@ AimBox:AddToggle("TeamCheck", {
 	Text = "Team Check (Match)",
 	Default = true,
 	Callback = function(v) AIM.teamCheck = v end,
+})
+AimBox:AddToggle("WallCheck", {
+	Text = "Wall Check",
+	Default = true,
+	Callback = function(v) AIM.wallcheck = v end,
+})
+AimBox:AddDropdown("AimPart", {
+	Values = { "Head", "Torso", "Root" },
+	Default = 1,
+	Text = "Hit Part",
+	Callback = function(v) AIM.part = tostring(v or "Head") end,
 })
 AimBox:AddToggle("CamAim", {
 	Text = "Camera Aimbot",
@@ -268,6 +319,11 @@ AimBox:AddToggle("FovAim", {
 		AIM.fovMode = v
 		if v and AIM.cam then AIM.cam = false end
 	end,
+})
+AimBox:AddToggle("HoldRMB", {
+	Text = "Aim solo con RMB",
+	Default = false,
+	Callback = function(v) AIM.holdRMB = v end,
 })
 AimBox:AddToggle("ShowFOV", {
 	Text = "Show FOV Circle",
@@ -295,11 +351,6 @@ AimBox:AddSlider("MouseSmooth", {
 	Rounding = 0,
 	Callback = function(v) AIM.mouseSmooth = v / 100 end,
 })
-AimBox:AddToggle("WallCheck", {
-	Text = "Wall Check",
-	Default = true,
-	Callback = function(v) AIM.wallcheck = v end,
-})
 
 local TrigBox = Tabs.Combat:AddRightGroupbox("Trigger Bot", "zap")
 TrigBox:AddToggle("TriggerOn", {
@@ -315,7 +366,8 @@ TrigBox:AddSlider("TrigDelay", {
 	Rounding = 0,
 	Callback = function(v) AIM.triggerDelay = v / 1000 end,
 })
-TrigBox:AddLabel("Mouse sobre cualquier parte del enemigo → dispara ahí")
+TrigBox:AddLabel("Solo dispara si VE al enemigo (wallcheck)")
+TrigBox:AddLabel("Mouse sobre enemigo visible → click")
 
 local EspBox = Tabs.Visuals:AddLeftGroupbox("ESP", "eye")
 EspBox:AddToggle("StreamMode", {
@@ -366,18 +418,61 @@ EspBox:AddLabel("Skeleton Color"):AddColorPicker("SkelCol", {
 
 local InfoBox = Tabs.Visuals:AddRightGroupbox("Info", "info")
 InfoBox:AddLabel("Teamcheck = MatchStateClient")
-InfoBox:AddLabel("Solo enemigos del otro team")
+InfoBox:AddLabel("Wallcheck bloquea aim/trigger tras pared")
 InfoBox:AddButton({
 	Text = "Dump match state",
 	Func = function()
 		local gid = LocalPlayer:GetAttribute("Game")
 		print("[LV] Game=", gid, "inGame=", inGame())
 		if MatchStateClient and type(gid) == "string" then
-			local st = MatchStateClient.Get(gid)
-			print(st)
+			print(MatchStateClient.Get(gid))
 		end
 		Library:Notify({ Title = "Match", Description = "Ver F9", Time = 2 })
 	end,
+})
+
+local PlBox = Tabs.Player:AddLeftGroupbox("Movement", "person-running")
+PlBox:AddToggle("SpeedOn", {
+	Text = "Speed",
+	Default = false,
+	Callback = function(v) MOVE.speed = v end,
+})
+PlBox:AddSlider("WalkSpeed", {
+	Text = "WalkSpeed",
+	Default = 28,
+	Min = 16,
+	Max = 80,
+	Rounding = 0,
+	Callback = function(v) MOVE.speedVal = v end,
+})
+PlBox:AddToggle("InfJump", {
+	Text = "Infinite Jump",
+	Default = false,
+	Callback = function(v) MOVE.infJump = v end,
+})
+PlBox:AddToggle("Noclip", {
+	Text = "Noclip",
+	Default = false,
+	Callback = function(v) MOVE.noclip = v end,
+})
+PlBox:AddToggle("FlyOn", {
+	Text = "Fly",
+	Default = false,
+	Callback = function(v)
+		MOVE.fly = v
+		if not v then
+			local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+			if hum then hum.PlatformStand = false end
+		end
+	end,
+})
+PlBox:AddSlider("FlySpeed", {
+	Text = "Fly Speed",
+	Default = 50,
+	Min = 20,
+	Max = 120,
+	Rounding = 0,
+	Callback = function(v) MOVE.flySpeed = v end,
 })
 
 local MacroBox = Tabs.Macro:AddLeftGroupbox("Auto Equip / Shoot", "mouse-pointer")
@@ -537,6 +632,40 @@ local function setShift(on)
 	end
 end
 
+C(UserInputService.JumpRequest, function()
+	if not MOVE.infJump then return end
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+end)
+
+C(RunService.Heartbeat, function()
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if MOVE.speed and hum then
+		hum.WalkSpeed = MOVE.speedVal
+	end
+	if MOVE.noclip and char then
+		for _, p in ipairs(char:GetDescendants()) do
+			if p:IsA("BasePart") then p.CanCollide = false end
+		end
+	end
+	if MOVE.fly and hrp and hum then
+		hum.PlatformStand = true
+		local cam = workspace.CurrentCamera
+		if cam then
+			local dir = Vector3.zero
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
+			hrp.AssemblyLinearVelocity = dir.Magnitude > 0 and dir.Unit * MOVE.flySpeed or Vector3.zero
+		end
+	end
+end)
+
 C(RunService.RenderStepped, function()
 	Camera = workspace.CurrentCamera
 	if not Camera then return end
@@ -549,29 +678,28 @@ C(RunService.RenderStepped, function()
 		fovCircle.Size = UDim2.fromOffset(AIM.fov * 2, AIM.fov * 2)
 	end
 
-	local needTarget = AIM.cam or AIM.fovMode or AIM.mouseAim or AIM.trigger
+	local needTarget = AIM.cam or AIM.fovMode or AIM.mouseAim
 	local useFov = AIM.fovMode or AIM.mouseAim
-	local head, dist, screen, plr = nil, nil, nil, nil
+	local part, dist, screen, plr = nil, nil, nil, nil
 	if needTarget then
-		head, dist, screen, plr = getClosest(useFov)
-		if not head and AIM.trigger then
-			head, dist, screen, plr = getClosest(false)
-		end
+		part, dist, screen, plr = getClosest(useFov)
 	end
 
 	if showFov then
-		fovStroke.Color = head and Color3.fromRGB(80, 255, 120) or Color3.fromRGB(255, 255, 255)
+		fovStroke.Color = part and Color3.fromRGB(80, 255, 120) or Color3.fromRGB(255, 255, 255)
 	end
 
-	if (AIM.cam or AIM.fovMode) and inGame() and head then
+	local canAim = inGame() and part and (not AIM.holdRMB or HoldingRMB)
+	if (AIM.cam or AIM.fovMode) and canAim then
 		setShift(true)
-		Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, head.Position)
+		Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, part.Position)
 	end
 
-	if AIM.mouseAim and inGame() and screen then
+	if AIM.mouseAim and canAim and screen then
 		moveMouseTo(screen.X, screen.Y)
 	end
 
+	-- Trigger: SOLO si el mouse está sobre enemigo VISIBLE (no pared)
 	if AIM.trigger and inGame() then
 		local mouse = UserInputService:GetMouseLocation()
 		local hit = false
@@ -579,40 +707,33 @@ C(RunService.RenderStepped, function()
 		pcall(function()
 			under = LocalPlayer:GetMouse().Target
 		end)
-		if under then
+		if under and under:IsA("BasePart") then
 			local model = under:FindFirstAncestorOfClass("Model")
 			local victim = model and Players:GetPlayerFromCharacter(model)
 			if victim and isEnemy(victim) then
 				local hum = model:FindFirstChildOfClass("Humanoid")
-				if hum and hum.Health > 0 then
-					local part = under
-					if under:IsA("BasePart") and isVisible(under) then
-						hit = true
-					else
-						local any = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
-						if any and isVisible(any) then hit = true end
-					end
+				local aimP = getAimPart(model) or under
+				if hum and hum.Health > 0 and isVisible(aimP) then
+					hit = true
 				end
 			end
 		end
+		-- fallback: parte del enemigo cerca del mouse Y visible
 		if not hit then
-			for _, plr in ipairs(Players:GetPlayers()) do
-				if isEnemy(plr) and plr.Character then
-					local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+			for _, p in ipairs(Players:GetPlayers()) do
+				if isEnemy(p) and p.Character then
+					local hum = p.Character:FindFirstChildOfClass("Humanoid")
 					if hum and hum.Health > 0 then
-						for _, part in ipairs(plr.Character:GetChildren()) do
-							if part:IsA("BasePart") then
-								local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
-								if onScreen and pos.Z > 0 then
-									local sc = Vector2.new(pos.X, pos.Y)
-									if (sc - mouse).Magnitude <= 22 and isVisible(part) then
-										hit = true
-										break
-									end
+						local aimP = getAimPart(p.Character)
+						if aimP and isVisible(aimP) then
+							local pos, onScreen = Camera:WorldToViewportPoint(aimP.Position)
+							if onScreen and pos.Z > 0 then
+								if (Vector2.new(pos.X, pos.Y) - mouse).Magnitude <= 20 then
+									hit = true
+									break
 								end
 							end
 						end
-						if hit then break end
 					end
 				end
 			end
@@ -710,8 +831,8 @@ C(RunService.RenderStepped, function()
 						local a = char:FindFirstChild(pair[1])
 						local b = char:FindFirstChild(pair[2])
 						if a and b then
-							local pa, oa = Camera:WorldToViewportPoint(a.Position)
-							local pb, ob = Camera:WorldToViewportPoint(b.Position)
+							local pa = Camera:WorldToViewportPoint(a.Position)
+							local pb = Camera:WorldToViewportPoint(b.Position)
 							if pa.Z > 0 and pb.Z > 0 then
 								drawLine(d.Skeleton[i], Vector2.new(pa.X, pa.Y), Vector2.new(pb.X, pb.Y), ESP.skeletonColor)
 							else
@@ -819,6 +940,10 @@ local function fullCleanup()
 	AIM.mouseAim = false
 	AIM.trigger = false
 	MACRO.enabled = false
+	MOVE.speed = false
+	MOVE.infJump = false
+	MOVE.noclip = false
+	MOVE.fly = false
 	setShift(false)
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	pcall(function() espHolder:Destroy() end)
@@ -876,7 +1001,7 @@ SaveManager:LoadAutoloadConfig()
 
 Library:Notify({
 	Title = "Luau Vanguard",
-	Description = "v1.3 Trigger mouse body · RightShift",
+	Description = "v1.4 Wallcheck + Player · RightShift",
 	Time = 5,
 })
-print("[Luau Vanguard] Argon loaded · trigger/mouse aim fixed")
+print("[Luau Vanguard] v1.4 wallcheck fixed")
