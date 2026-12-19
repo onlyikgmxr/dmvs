@@ -100,7 +100,6 @@ local AIM = {
 	mouseAim = false, mouseSmooth = 0.35,
 	trigger = false, triggerDelay = 0, lastTrigger = 0, wallcheck = true,
 	teamCheck = true,
-	triggerRadius = 28,
 }
 
 local MACRO = { enabled = false, clickThreshold = 20, startPos = Vector2.new(), startTime = 0 }
@@ -316,15 +315,7 @@ TrigBox:AddSlider("TrigDelay", {
 	Rounding = 0,
 	Callback = function(v) AIM.triggerDelay = v / 1000 end,
 })
-TrigBox:AddSlider("TrigRadius", {
-	Text = "Trigger Radius (px)",
-	Default = 28,
-	Min = 8,
-	Max = 80,
-	Rounding = 0,
-	Callback = function(v) AIM.triggerRadius = v end,
-})
-TrigBox:AddLabel("Dispara si el centro mira a un enemigo")
+TrigBox:AddLabel("Mouse sobre cualquier parte del enemigo → dispara ahí")
 
 local EspBox = Tabs.Visuals:AddLeftGroupbox("ESP", "eye")
 EspBox:AddToggle("StreamMode", {
@@ -581,14 +572,56 @@ C(RunService.RenderStepped, function()
 		moveMouseTo(screen.X, screen.Y)
 	end
 
-	if AIM.trigger and inGame() and head and screen then
-		local d = (screen - center).Magnitude
-		local radius = AIM.triggerRadius or 28
-		if d <= radius then
+	if AIM.trigger and inGame() then
+		local mouse = UserInputService:GetMouseLocation()
+		local hit = false
+		local under = nil
+		pcall(function()
+			under = LocalPlayer:GetMouse().Target
+		end)
+		if under then
+			local model = under:FindFirstAncestorOfClass("Model")
+			local victim = model and Players:GetPlayerFromCharacter(model)
+			if victim and isEnemy(victim) then
+				local hum = model:FindFirstChildOfClass("Humanoid")
+				if hum and hum.Health > 0 then
+					local part = under
+					if under:IsA("BasePart") and isVisible(under) then
+						hit = true
+					else
+						local any = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
+						if any and isVisible(any) then hit = true end
+					end
+				end
+			end
+		end
+		if not hit then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if isEnemy(plr) and plr.Character then
+					local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+					if hum and hum.Health > 0 then
+						for _, part in ipairs(plr.Character:GetChildren()) do
+							if part:IsA("BasePart") then
+								local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+								if onScreen and pos.Z > 0 then
+									local sc = Vector2.new(pos.X, pos.Y)
+									if (sc - mouse).Magnitude <= 22 and isVisible(part) then
+										hit = true
+										break
+									end
+								end
+							end
+						end
+						if hit then break end
+					end
+				end
+			end
+		end
+		if hit then
 			local now = os.clock()
 			if now - AIM.lastTrigger >= (AIM.triggerDelay or 0) then
 				AIM.lastTrigger = now
-				fireClick(center)
+				fireClick(mouse)
 			end
 		end
 	end
@@ -843,7 +876,7 @@ SaveManager:LoadAutoloadConfig()
 
 Library:Notify({
 	Title = "Luau Vanguard",
-	Description = "v1.1 Trigger + Mouse Aim fixed · RightShift",
+	Description = "v1.3 Trigger mouse body · RightShift",
 	Time = 5,
 })
 print("[Luau Vanguard] Argon loaded · trigger/mouse aim fixed")
