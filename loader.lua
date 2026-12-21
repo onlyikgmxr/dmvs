@@ -13484,7 +13484,7 @@ local SCRIPTS = {
 		Name = "Duelos OG",
 		Description = "Módulo de juego para la versión OG / Bimo.",
 		Image = placeThumb(116817810725116),
-		Url = "https://raw.githubusercontent.com/yarishdz2-gif/asd/refs/heads/main/luadmvs.lua",
+		Url = "https://raw.githubusercontent.com/onlyikgmxr/dmvs/refs/heads/main/bimo.lua",
 	},
 	BLOCKS = {
 		Name = "Guerra de bloques",
