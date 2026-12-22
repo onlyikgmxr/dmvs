@@ -13492,6 +13492,12 @@ local SCRIPTS = {
 		Image = placeThumb(78884249003161),
 		Url = "https://raw.githubusercontent.com/onlyikgmxr/dmvs/refs/heads/main/bloques.lua",
 	},
+	FREE = {
+		Name = "Free Fire Max Zone",
+		Description = "Módulo Free Fire Max Zone.",
+		Image = "rbxassetid://17759565440",
+		Url = "https://raw.githubusercontent.com/onlyikgmxr/dmvs/refs/heads/main/free.lua",
+	},
 }
 
 local busy = false
@@ -13631,7 +13637,7 @@ NullUI:SetBlurEnabled(false)
 
 window = NullUI:CreateWindow({
 	Title = "Luau Vanguard",
-	Subtitle = "LAUNCHER  /  LATAM · OG · BLOQUES",
+	Subtitle = "LAUNCHER  /  LATAM · OG · BLOQUES · FF",
 	Icon = "rbxassetid://103859712365480",
 	Size = UDim2.fromOffset(700, 470),
 	MinSize = Vector2.new(560, 390),
@@ -13664,7 +13670,7 @@ section.Instance.LayoutOrder = 2
 
 statusParagraph = gamesTab:AddParagraph({
 	Title = "Estado del launcher",
-	Text = "Listo. Selecciona LATAM, OG o Guerra de bloques.",
+	Text = "Listo. Selecciona LATAM, OG, Bloques o Free Fire.",
 })
 statusParagraph.Instance.LayoutOrder = 3
 
@@ -13811,6 +13817,7 @@ end
 createGameCard(gamesTab, 10, SCRIPTS.LATAM, "LATAM EDITION")
 createGameCard(gamesTab, 11, SCRIPTS.OG, "ORIGINAL EDITION")
 createGameCard(gamesTab, 12, SCRIPTS.BLOCKS, "BLOCKS EDITION")
+createGameCard(gamesTab, 13, SCRIPTS.FREE, "FREE FIRE")
 
 local creditsIntro = creditsTab:AddParagraph({
 	Title = "Créditos",
